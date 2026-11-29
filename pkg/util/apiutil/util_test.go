@@ -200,3 +200,30 @@ func TestFilterUserRolesByName(t *testing.T) {
 		t.Error("Expected name of returned role to be 'test-role-one', got:", filtered[0].GetName())
 	}
 }
+
+func TestFilterUserRolesByIndex(t *testing.T) {
+	roles := []*rbacv1.VDIRole{
+		{ObjectMeta: metav1.ObjectMeta{Name: "test-role-one"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "test-role-two"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "test-role-three"}},
+	}
+	index := IndexRolesByName(roles)
+	for _, names := range [][]string{
+		nil,
+		{"test-role-one"},
+		{"test-role-three", "missing", "test-role-one"},
+		{"test-role-two", "test-role-two"},
+	} {
+		want, err := json.Marshal(FilterUserRolesByNames(roles, names))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := json.Marshal(FilterUserRolesByIndex(index, names))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(want, got) {
+			t.Errorf("names %v: expected %s, got %s", names, want, got)
+		}
+	}
+}

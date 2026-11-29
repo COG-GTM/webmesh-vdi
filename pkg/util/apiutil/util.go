@@ -130,3 +130,25 @@ func FilterUserRolesByNames(roles []*rbacv1.VDIRole, names []string) []*types.VD
 	}
 	return userRoles
 }
+
+// IndexRolesByName groups the provided roles by name for repeated lookups
+// with FilterUserRolesByIndex.
+func IndexRolesByName(roles []*rbacv1.VDIRole) map[string][]*rbacv1.VDIRole {
+	index := make(map[string][]*rbacv1.VDIRole, len(roles))
+	for _, role := range roles {
+		index[role.GetName()] = append(index[role.GetName()], role)
+	}
+	return index
+}
+
+// FilterUserRolesByIndex is FilterUserRolesByNames for an index built by
+// IndexRolesByName.
+func FilterUserRolesByIndex(index map[string][]*rbacv1.VDIRole, names []string) []*types.VDIUserRole {
+	userRoles := make([]*types.VDIUserRole, 0)
+	for _, name := range names {
+		for _, role := range index[name] {
+			userRoles = append(userRoles, rbacutil.VDIRoleToUserRole(role))
+		}
+	}
+	return userRoles
+}

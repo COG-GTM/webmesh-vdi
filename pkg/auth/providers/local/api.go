@@ -35,11 +35,12 @@ func (a *AuthProvider) GetUsers() ([]*types.VDIUser, error) {
 	if err != nil {
 		return nil, err
 	}
+	roleIndex := apiutil.IndexRolesByName(roles)
 	res := make([]*types.VDIUser, 0)
 	for _, user := range users {
 		res = append(res, &types.VDIUser{
 			Name:  user.Username,
-			Roles: apiutil.FilterUserRolesByNames(roles, user.Groups),
+			Roles: apiutil.FilterUserRolesByIndex(roleIndex, user.Groups),
 		})
 	}
 
