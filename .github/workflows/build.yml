@@ -48,7 +48,7 @@ jobs:
       - name: Setup Build Cache
         uses: actions/cache@v3
         with:
-          key: ${{ runner.os }}-build-${{ hashFiles(env.CACHE_DEP_PATH) }}
+          key: ${{ runner.os }}-build-${{ env.GO_VERSION }}-${{ hashFiles(env.CACHE_DEP_PATH) }}
           restore-keys: ${{ runner.os }}-build-${{ env.GO_VERSION }}-
           path: |
             ~/go/pkg
