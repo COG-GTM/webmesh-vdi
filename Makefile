@@ -253,7 +253,7 @@ ENVTEST_K8S_VERSION ?= 1.23.5
 SETUP_ENVTEST_VERSION ?= v0.0.0-20260125163108-a19ec76a3c5d
 test: generate fmt vet manifests
 	mkdir -p ${ENVTEST_ASSETS_DIR}
-	KUBEBUILDER_ASSETS="$$(go run sigs.k8s.io/controller-runtime/tools/setup-envtest@$(SETUP_ENVTEST_VERSION) use $(ENVTEST_K8S_VERSION) --bin-dir $(ENVTEST_ASSETS_DIR) -p path)" go test ./... -coverprofile cover.out
+	KUBEBUILDER_ASSETS="$${KUBEBUILDER_ASSETS:-$$(go run sigs.k8s.io/controller-runtime/tools/setup-envtest@$(SETUP_ENVTEST_VERSION) use $(ENVTEST_K8S_VERSION) --bin-dir $(ENVTEST_ASSETS_DIR) -p path)}" go test ./... -coverprofile cover.out
 
 ##
 ## # Local Testing with k3d
