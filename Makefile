@@ -240,7 +240,7 @@ GOLANGCI_LINT    ?= $(GOBIN)/golangci-lint
 GOLANGCI_VERSION ?= v2.15.0
 .PHONY: $(GOLANGCI_LINT)
 $(GOLANGCI_LINT):
-	test -s $(GOLANGCI_LINT) && $(GOLANGCI_LINT) --version | grep -q $(GOLANGCI_VERSION:v%=%) || \
+	test -s $(GOLANGCI_LINT) && $(GOLANGCI_LINT) --version | grep -q "version $(GOLANGCI_VERSION:v%=%) " || \
 	curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $(GOBIN) $(GOLANGCI_VERSION)
 
 ## make lint   # Lint files
