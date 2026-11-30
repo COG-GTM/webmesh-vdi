@@ -70,7 +70,7 @@ I wrote up a [`CONTRIBUTING`](CONTRIBUTING.md) doc just outlining some of the st
 
 For building and running locally you will need:
 
-- `go >= 1.14`
+- `go >= 1.26.11`
 - `docker`
 
 ## Installing
