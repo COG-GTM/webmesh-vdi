@@ -1,8 +1,6 @@
 module github.com/kvdi/kvdi
 
-go 1.26.0
-
-toolchain go1.26.11
+go 1.26.11
 
 require (
 	github.com/coreos/go-oidc v2.2.1+incompatible
