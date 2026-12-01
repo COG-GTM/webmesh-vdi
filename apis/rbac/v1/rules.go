@@ -23,6 +23,7 @@ package v1
 
 import (
 	"regexp"
+	"regexp/syntax"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -161,12 +162,17 @@ func (r *Rule) MatchesResourceName(name string) bool {
 	return false
 }
 
-// maxCachedResourcePatterns and maxCachedResourcePatternLen bound the compiled
-// pattern cache so roles submitted for validation cannot grow it without limit.
-// Patterns outside these bounds are compiled on every call, as before caching.
+// These limits bound the compiled pattern cache so roles submitted for
+// validation cannot grow it without limit: entry count, pattern length, the
+// estimated size of one compiled program, and the estimated size of all of
+// them. Patterns outside these bounds are compiled on every call, as before
+// caching.
 const (
-	maxCachedResourcePatterns   = 4096
-	maxCachedResourcePatternLen = 256
+	maxCachedResourcePatterns       = 4096
+	maxCachedResourcePatternLen     = 256
+	maxCachedResourcePatternCost    = 16 << 10
+	maxCachedResourcePatternsCost   = 8 << 20
+	resourcePatternInstOverheadCost = 64
 )
 
 type compiledPattern struct {
@@ -177,7 +183,26 @@ type compiledPattern struct {
 var (
 	resourcePatternCache     sync.Map // pattern string -> compiledPattern
 	resourcePatternCacheSize atomic.Int64
+	resourcePatternCacheCost atomic.Int64
 )
+
+// resourcePatternCost estimates the memory a compiled pattern retains from the
+// size of its program, with headroom for the one-pass copy regexp may keep.
+func resourcePatternCost(pattern string) int64 {
+	cost := int64(len(pattern)) + resourcePatternInstOverheadCost
+	re, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return cost
+	}
+	prog, err := syntax.Compile(re.Simplify())
+	if err != nil {
+		return cost
+	}
+	for _, inst := range prog.Inst {
+		cost += 2 * (resourcePatternInstOverheadCost + 4*int64(len(inst.Rune)))
+	}
+	return cost
+}
 
 // compileResourcePattern returns the compiled regex for pattern, reusing a
 // previous compilation when one is cached. *regexp.Regexp is safe for
@@ -191,11 +216,21 @@ func compileResourcePattern(pattern string) (*regexp.Regexp, error) {
 	if len(pattern) > maxCachedResourcePatternLen {
 		return re, err
 	}
+	cost := resourcePatternCost(pattern)
+	if cost > maxCachedResourcePatternCost {
+		return re, err
+	}
 	if resourcePatternCacheSize.Add(1) > maxCachedResourcePatterns {
 		resourcePatternCacheSize.Add(-1)
 		return re, err
 	}
+	if resourcePatternCacheCost.Add(cost) > maxCachedResourcePatternsCost {
+		resourcePatternCacheCost.Add(-cost)
+		resourcePatternCacheSize.Add(-1)
+		return re, err
+	}
 	if _, loaded := resourcePatternCache.LoadOrStore(pattern, compiledPattern{re: re, err: err}); loaded {
+		resourcePatternCacheCost.Add(-cost)
 		resourcePatternCacheSize.Add(-1)
 	}
 	return re, err

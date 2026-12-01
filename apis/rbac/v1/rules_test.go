@@ -35,6 +35,7 @@ func resetResourcePatternCache() {
 		return true
 	})
 	resourcePatternCacheSize.Store(0)
+	resourcePatternCacheCost.Store(0)
 }
 
 func TestMatchesResourceNameCachedPatterns(t *testing.T) {
@@ -111,5 +112,53 @@ func TestCompileResourcePatternCacheBounded(t *testing.T) {
 	}
 	if size := resourcePatternCacheSize.Load(); size > maxCachedResourcePatterns {
 		t.Fatalf("cache size %d exceeds bound %d", size, maxCachedResourcePatterns)
+	}
+}
+
+func TestCompileResourcePatternSkipsLargePrograms(t *testing.T) {
+	resetResourcePatternCache()
+	t.Cleanup(resetResourcePatternCache)
+	large := `^\pL{1000}$`
+	rule := &Rule{ResourcePatterns: []string{large}}
+	if !rule.MatchesResourceName(strings.Repeat("a", 1000)) {
+		t.Fatal("large pattern did not match")
+	}
+	if _, ok := resourcePatternCache.Load(large); ok {
+		t.Fatal("pattern with a large compiled program was cached")
+	}
+}
+
+func TestCompileResourcePatternCacheCostBounded(t *testing.T) {
+	resetResourcePatternCache()
+	t.Cleanup(resetResourcePatternCache)
+	for i := 0; i < maxCachedResourcePatterns; i++ {
+		_, _ = compileResourcePattern(`^[a-z]{20}` + strconv.Itoa(i) + `[0-9]{20}$`)
+	}
+	if cost := resourcePatternCacheCost.Load(); cost > maxCachedResourcePatternsCost {
+		t.Fatalf("cache cost %d exceeds bound %d", cost, maxCachedResourcePatternsCost)
+	}
+	if size := resourcePatternCacheSize.Load(); size >= maxCachedResourcePatterns {
+		t.Fatalf("expected the cost bound to stop caching before the entry bound, size %d", size)
+	}
+}
+
+func TestCompileResourcePatternConcurrentSamePattern(t *testing.T) {
+	resetResourcePatternCache()
+	t.Cleanup(resetResourcePatternCache)
+	const pattern = "^same-.*$"
+	var wg sync.WaitGroup
+	for g := 0; g < 32; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = compileResourcePattern(pattern)
+		}()
+	}
+	wg.Wait()
+	if size := resourcePatternCacheSize.Load(); size != 1 {
+		t.Fatalf("cache size %d after concurrent misses for one pattern, want 1", size)
+	}
+	if cost := resourcePatternCacheCost.Load(); cost != resourcePatternCost(pattern) {
+		t.Fatalf("cache cost %d, want %d", cost, resourcePatternCost(pattern))
 	}
 }
