@@ -178,12 +178,18 @@ const (
 type compiledPattern struct {
 	re  *regexp.Regexp
 	err error
+	// tooLarge marks a pattern whose program is too large to keep, so later
+	// calls compile it once without estimating its size again.
+	tooLarge bool
 }
 
 var (
 	resourcePatternCache     sync.Map // pattern string -> compiledPattern
 	resourcePatternCacheSize atomic.Int64
 	resourcePatternCacheCost atomic.Int64
+	// resourcePatternCacheFull is set once a pattern does not fit; the cache
+	// never evicts, so later misses skip the size estimate and compile once.
+	resourcePatternCacheFull atomic.Bool
 )
 
 // resourcePatternCost estimates the memory a compiled pattern retains from the
@@ -210,26 +216,33 @@ func resourcePatternCost(pattern string) int64 {
 func compileResourcePattern(pattern string) (*regexp.Regexp, error) {
 	if cached, ok := resourcePatternCache.Load(pattern); ok {
 		c := cached.(compiledPattern)
+		if c.tooLarge {
+			return regexp.Compile(pattern)
+		}
 		return c.re, c.err
 	}
 	re, err := regexp.Compile(pattern)
-	if len(pattern) > maxCachedResourcePatternLen {
+	if len(pattern) > maxCachedResourcePatternLen || resourcePatternCacheFull.Load() {
 		return re, err
 	}
+	entry := compiledPattern{re: re, err: err}
 	cost := resourcePatternCost(pattern)
 	if cost > maxCachedResourcePatternCost {
-		return re, err
+		entry = compiledPattern{tooLarge: true}
+		cost = int64(len(pattern)) + resourcePatternInstOverheadCost
 	}
 	if resourcePatternCacheSize.Add(1) > maxCachedResourcePatterns {
 		resourcePatternCacheSize.Add(-1)
+		resourcePatternCacheFull.Store(true)
 		return re, err
 	}
 	if resourcePatternCacheCost.Add(cost) > maxCachedResourcePatternsCost {
 		resourcePatternCacheCost.Add(-cost)
 		resourcePatternCacheSize.Add(-1)
+		resourcePatternCacheFull.Store(true)
 		return re, err
 	}
-	if _, loaded := resourcePatternCache.LoadOrStore(pattern, compiledPattern{re: re, err: err}); loaded {
+	if _, loaded := resourcePatternCache.LoadOrStore(pattern, entry); loaded {
 		resourcePatternCacheCost.Add(-cost)
 		resourcePatternCacheSize.Add(-1)
 	}

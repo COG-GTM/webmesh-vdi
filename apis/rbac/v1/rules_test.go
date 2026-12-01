@@ -36,6 +36,7 @@ func resetResourcePatternCache() {
 	})
 	resourcePatternCacheSize.Store(0)
 	resourcePatternCacheCost.Store(0)
+	resourcePatternCacheFull.Store(false)
 }
 
 func TestMatchesResourceNameCachedPatterns(t *testing.T) {
@@ -123,22 +124,40 @@ func TestCompileResourcePatternSkipsLargePrograms(t *testing.T) {
 	if !rule.MatchesResourceName(strings.Repeat("a", 1000)) {
 		t.Fatal("large pattern did not match")
 	}
-	if _, ok := resourcePatternCache.Load(large); ok {
-		t.Fatal("pattern with a large compiled program was cached")
+	cached, ok := resourcePatternCache.Load(large)
+	if !ok || !cached.(compiledPattern).tooLarge || cached.(compiledPattern).re != nil {
+		t.Fatalf("pattern with a large compiled program should be marked tooLarge without its program, got %+v", cached)
+	}
+	if !rule.MatchesResourceName(strings.Repeat("a", 1000)) {
+		t.Fatal("large pattern did not match on the second call")
 	}
 }
 
 func TestCompileResourcePatternCacheCostBounded(t *testing.T) {
 	resetResourcePatternCache()
 	t.Cleanup(resetResourcePatternCache)
+	pattern := func(i int) string { return `^[a-z]{20}` + strconv.Itoa(i) + `[0-9]{20}$` }
 	for i := 0; i < maxCachedResourcePatterns; i++ {
-		_, _ = compileResourcePattern(`^[a-z]{20}` + strconv.Itoa(i) + `[0-9]{20}$`)
+		_, _ = compileResourcePattern(pattern(i))
 	}
-	if cost := resourcePatternCacheCost.Load(); cost > maxCachedResourcePatternsCost {
+	cost := resourcePatternCacheCost.Load()
+	if cost > maxCachedResourcePatternsCost {
 		t.Fatalf("cache cost %d exceeds bound %d", cost, maxCachedResourcePatternsCost)
 	}
-	if size := resourcePatternCacheSize.Load(); size >= maxCachedResourcePatterns {
-		t.Fatalf("expected the cost bound to stop caching before the entry bound, size %d", size)
+	size := resourcePatternCacheSize.Load()
+	if size == 0 || size >= maxCachedResourcePatterns {
+		t.Fatalf("expected the cost bound to stop caching after some entries and before the entry bound, size %d", size)
+	}
+	if !resourcePatternCacheFull.Load() {
+		t.Fatal("cache not marked full")
+	}
+	if next := resourcePatternCost(pattern(maxCachedResourcePatterns)); cost+next <= maxCachedResourcePatternsCost {
+		t.Fatalf("cache stopped with room left: cost %d + next %d <= %d", cost, next, maxCachedResourcePatternsCost)
+	}
+	var entries int64
+	resourcePatternCache.Range(func(_, _ any) bool { entries++; return true })
+	if entries != size {
+		t.Fatalf("entries %d, size %d", entries, size)
 	}
 }
 
