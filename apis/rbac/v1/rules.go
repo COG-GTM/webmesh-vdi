@@ -24,6 +24,8 @@ package v1
 import (
 	"regexp"
 	"sort"
+	"sync"
+	"sync/atomic"
 )
 
 // Rule represents a set of permissions applied to a VDIRole. It mostly resembles
@@ -146,7 +148,7 @@ func (r *Rule) HasResourceType(resource Resource) bool {
 // match the given name.
 func (r *Rule) MatchesResourceName(name string) bool {
 	for _, pattern := range r.ResourcePatterns {
-		re, err := regexp.Compile(pattern)
+		re, err := compileResourcePattern(pattern)
 		if err != nil {
 			// Should have an external validator to let the user know
 			// there is a bad regex.
@@ -157,6 +159,37 @@ func (r *Rule) MatchesResourceName(name string) bool {
 		}
 	}
 	return false
+}
+
+// maxCachedResourcePatterns bounds the compiled pattern cache so roles submitted
+// for validation cannot grow it without limit.
+const maxCachedResourcePatterns = 4096
+
+type compiledPattern struct {
+	re  *regexp.Regexp
+	err error
+}
+
+var (
+	resourcePatternCache     sync.Map // pattern string -> compiledPattern
+	resourcePatternCacheSize atomic.Int64
+)
+
+// compileResourcePattern returns the compiled regex for pattern, reusing a
+// previous compilation when one is cached. *regexp.Regexp is safe for
+// concurrent use.
+func compileResourcePattern(pattern string) (*regexp.Regexp, error) {
+	if cached, ok := resourcePatternCache.Load(pattern); ok {
+		c := cached.(compiledPattern)
+		return c.re, c.err
+	}
+	re, err := regexp.Compile(pattern)
+	if resourcePatternCacheSize.Load() < maxCachedResourcePatterns {
+		if _, loaded := resourcePatternCache.LoadOrStore(pattern, compiledPattern{re: re, err: err}); !loaded {
+			resourcePatternCacheSize.Add(1)
+		}
+	}
+	return re, err
 }
 
 // HasNamespace returns true if this rule includes the given namespace.
