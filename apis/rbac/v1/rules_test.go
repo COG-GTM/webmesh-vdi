@@ -24,10 +24,22 @@ package v1
 import (
 	"regexp"
 	"strconv"
+	"strings"
+	"sync"
 	"testing"
 )
 
+func resetResourcePatternCache() {
+	resourcePatternCache.Range(func(k, _ any) bool {
+		resourcePatternCache.Delete(k)
+		return true
+	})
+	resourcePatternCacheSize.Store(0)
+}
+
 func TestMatchesResourceNameCachedPatterns(t *testing.T) {
+	resetResourcePatternCache()
+	t.Cleanup(resetResourcePatternCache)
 	patterns := []string{"^team-01-.*$", "admin", "[invalid", ".*", "^exact$"}
 	names := []string{"team-01-desktop", "team-02-desktop", "admin", "superadmin", "exact", "inexact", ""}
 	for _, pattern := range patterns {
@@ -43,10 +55,54 @@ func TestMatchesResourceNameCachedPatterns(t *testing.T) {
 				}
 			}
 		}
+		if _, ok := resourcePatternCache.Load(pattern); !ok {
+			t.Errorf("pattern %q was not cached", pattern)
+		}
+	}
+	first, _ := compileResourcePattern("^team-01-.*$")
+	second, _ := compileResourcePattern("^team-01-.*$")
+	if first == nil || first != second {
+		t.Errorf("cached pattern was recompiled: %p != %p", first, second)
+	}
+}
+
+func TestCompileResourcePatternSkipsLongPatterns(t *testing.T) {
+	resetResourcePatternCache()
+	t.Cleanup(resetResourcePatternCache)
+	long := "^" + strings.Repeat("a", maxCachedResourcePatternLen) + "$"
+	rule := &Rule{ResourcePatterns: []string{long}}
+	if !rule.MatchesResourceName(strings.Repeat("a", maxCachedResourcePatternLen)) {
+		t.Fatal("long pattern did not match")
+	}
+	if _, ok := resourcePatternCache.Load(long); ok {
+		t.Fatal("long pattern was cached")
+	}
+}
+
+func TestCompileResourcePatternCacheBoundedConcurrent(t *testing.T) {
+	resetResourcePatternCache()
+	t.Cleanup(resetResourcePatternCache)
+	var wg sync.WaitGroup
+	for g := 0; g < 16; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < maxCachedResourcePatterns/4; i++ {
+				_, _ = compileResourcePattern("^c-" + strconv.Itoa(g) + "-" + strconv.Itoa(i) + "$")
+			}
+		}(g)
+	}
+	wg.Wait()
+	var entries int64
+	resourcePatternCache.Range(func(_, _ any) bool { entries++; return true })
+	if size := resourcePatternCacheSize.Load(); size != maxCachedResourcePatterns || entries != size {
+		t.Fatalf("cache size %d, entries %d, want both %d", size, entries, maxCachedResourcePatterns)
 	}
 }
 
 func TestCompileResourcePatternCacheBounded(t *testing.T) {
+	resetResourcePatternCache()
+	t.Cleanup(resetResourcePatternCache)
 	for i := 0; i < maxCachedResourcePatterns+100; i++ {
 		rule := &Rule{ResourcePatterns: []string{"^bounded-" + string(rune('a'+i%26)) + "-" + strconv.Itoa(i) + "$"}}
 		if !rule.MatchesResourceName("bounded-" + string(rune('a'+i%26)) + "-" + strconv.Itoa(i)) {

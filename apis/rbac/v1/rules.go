@@ -161,9 +161,13 @@ func (r *Rule) MatchesResourceName(name string) bool {
 	return false
 }
 
-// maxCachedResourcePatterns bounds the compiled pattern cache so roles submitted
-// for validation cannot grow it without limit.
-const maxCachedResourcePatterns = 4096
+// maxCachedResourcePatterns and maxCachedResourcePatternLen bound the compiled
+// pattern cache so roles submitted for validation cannot grow it without limit.
+// Patterns outside these bounds are compiled on every call, as before caching.
+const (
+	maxCachedResourcePatterns   = 4096
+	maxCachedResourcePatternLen = 256
+)
 
 type compiledPattern struct {
 	re  *regexp.Regexp
@@ -184,10 +188,15 @@ func compileResourcePattern(pattern string) (*regexp.Regexp, error) {
 		return c.re, c.err
 	}
 	re, err := regexp.Compile(pattern)
-	if resourcePatternCacheSize.Load() < maxCachedResourcePatterns {
-		if _, loaded := resourcePatternCache.LoadOrStore(pattern, compiledPattern{re: re, err: err}); !loaded {
-			resourcePatternCacheSize.Add(1)
-		}
+	if len(pattern) > maxCachedResourcePatternLen {
+		return re, err
+	}
+	if resourcePatternCacheSize.Add(1) > maxCachedResourcePatterns {
+		resourcePatternCacheSize.Add(-1)
+		return re, err
+	}
+	if _, loaded := resourcePatternCache.LoadOrStore(pattern, compiledPattern{re: re, err: err}); loaded {
+		resourcePatternCacheSize.Add(-1)
 	}
 	return re, err
 }
