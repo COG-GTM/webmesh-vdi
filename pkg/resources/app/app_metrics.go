@@ -112,7 +112,7 @@ func newPrometheusForCR(instance *appv1.VDICluster) *promv1.Prometheus {
 			ServiceMonitorSelector: &metav1.LabelSelector{
 				MatchLabels: instance.GetServiceMonitorLabels(),
 			},
-			ServiceAccountName: instance.GetAppName(),
+			ServiceAccountName: instance.GetPrometheusName(),
 			Resources:          instance.GetPrometheusResources(),
 		},
 	}

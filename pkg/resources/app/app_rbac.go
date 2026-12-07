@@ -106,3 +106,60 @@ func newRoleBindingsForCR(instance *appv1.VDICluster) *rbacv1.ClusterRoleBinding
 		},
 	}
 }
+
+var prometheusRules = []rbacv1.PolicyRule{
+	{
+		APIGroups: []string{""},
+		Resources: []string{"services", "endpoints", "pods"},
+		Verbs:     verbsReadOnly,
+	},
+}
+
+func newPrometheusServiceAccountForCR(instance *appv1.VDICluster) *corev1.ServiceAccount {
+	return &corev1.ServiceAccount{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            instance.GetPrometheusName(),
+			Namespace:       instance.GetCoreNamespace(),
+			Labels:          instance.GetComponentLabels("metrics"),
+			Annotations:     instance.GetAnnotations(),
+			OwnerReferences: instance.OwnerReferences(),
+		},
+	}
+}
+
+func newPrometheusRoleForCR(instance *appv1.VDICluster) *rbacv1.Role {
+	return &rbacv1.Role{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            instance.GetPrometheusName(),
+			Namespace:       instance.GetCoreNamespace(),
+			Labels:          instance.GetComponentLabels("metrics"),
+			Annotations:     instance.GetAnnotations(),
+			OwnerReferences: instance.OwnerReferences(),
+		},
+		Rules: prometheusRules,
+	}
+}
+
+func newPrometheusRoleBindingForCR(instance *appv1.VDICluster) *rbacv1.RoleBinding {
+	return &rbacv1.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            instance.GetPrometheusName(),
+			Namespace:       instance.GetCoreNamespace(),
+			Labels:          instance.GetComponentLabels("metrics"),
+			Annotations:     instance.GetAnnotations(),
+			OwnerReferences: instance.OwnerReferences(),
+		},
+		Subjects: []rbacv1.Subject{
+			{
+				Kind:      "ServiceAccount",
+				Name:      instance.GetPrometheusName(),
+				Namespace: instance.GetCoreNamespace(),
+			},
+		},
+		RoleRef: rbacv1.RoleRef{
+			Kind:     "Role",
+			Name:     instance.GetPrometheusName(),
+			APIGroup: "rbac.authorization.k8s.io",
+		},
+	}
+}

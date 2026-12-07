@@ -103,8 +103,50 @@ func TestReconcile(t *testing.T) {
 	}
 
 	// should finish
-	// TODO: check created resources
 	if err := r.Reconcile(context.TODO(), testLogger, cluster); err != nil {
-		t.Error("Expected reconcile to complete successfully")
+		t.Fatalf("Expected reconcile to complete successfully, got: %v", err)
+	}
+
+	// Verify Prometheus uses its own least-privilege ServiceAccount and namespaced Role
+	prom := &promv1.Prometheus{}
+	promNN := types.NamespacedName{Name: cluster.GetPrometheusName(), Namespace: cluster.GetCoreNamespace()}
+	if err := r.client.Get(context.TODO(), promNN, prom); err != nil {
+		t.Fatalf("Expected Prometheus CR to be created: %v", err)
+	}
+	if prom.Spec.ServiceAccountName != cluster.GetPrometheusName() {
+		t.Fatalf("Expected Prometheus ServiceAccountName %q, got %q", cluster.GetPrometheusName(), prom.Spec.ServiceAccountName)
+	}
+	if prom.Spec.ServiceAccountName == cluster.GetAppName() {
+		t.Fatalf("Prometheus must not reuse the privileged app server ServiceAccount %q", cluster.GetAppName())
+	}
+
+	promSA := &corev1.ServiceAccount{}
+	if err := r.client.Get(context.TODO(), promNN, promSA); err != nil {
+		t.Fatalf("Expected dedicated Prometheus ServiceAccount to be created: %v", err)
+	}
+
+	promRole := &krbacv1.Role{}
+	if err := r.client.Get(context.TODO(), promNN, promRole); err != nil {
+		t.Fatalf("Expected namespaced Prometheus Role to be created: %v", err)
+	}
+	for _, rule := range promRole.Rules {
+		for _, res := range rule.Resources {
+			if res == "secrets" || res == "configmaps" || res == "vdiroles" {
+				t.Fatalf("Prometheus Role must not grant access to %q", res)
+			}
+		}
+		for _, verb := range rule.Verbs {
+			if verb != "get" && verb != "list" && verb != "watch" {
+				t.Fatalf("Prometheus Role must be read-only, found verb %q", verb)
+			}
+		}
+	}
+
+	promRB := &krbacv1.RoleBinding{}
+	if err := r.client.Get(context.TODO(), promNN, promRB); err != nil {
+		t.Fatalf("Expected namespaced Prometheus RoleBinding to be created: %v", err)
+	}
+	if promRB.RoleRef.Kind != "Role" || promRB.RoleRef.Name != cluster.GetPrometheusName() {
+		t.Fatalf("Unexpected Prometheus RoleBinding RoleRef: %+v", promRB.RoleRef)
 	}
 }
