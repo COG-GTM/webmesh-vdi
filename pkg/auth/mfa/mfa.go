@@ -92,6 +92,12 @@ func (m *Manager) GetUserMFAStatus(name string) (string, bool, error) {
 // SetUserMFAStatus sets the value of the user's OTP secret and whether it
 // is verified.
 func (m *Manager) SetUserMFAStatus(name, secret string, verified bool) error {
+	if err := validateMFAField(name); err != nil {
+		return err
+	}
+	if err := validateMFAField(secret); err != nil {
+		return err
+	}
 	if err := m.secrets.Lock(15); err != nil {
 		return err
 	}
@@ -111,6 +117,9 @@ func (m *Manager) SetUserMFAStatus(name, secret string, verified bool) error {
 
 // DeleteUserSecret will remove OTP data for the given username.
 func (m *Manager) DeleteUserSecret(name string) error {
+	if err := validateMFAField(name); err != nil {
+		return err
+	}
 	if err := m.secrets.Lock(15); err != nil {
 		return err
 	}
@@ -132,6 +141,9 @@ func (m *Manager) DeleteUserSecret(name string) error {
 // username and return the OTP secret and verification status if found, or a
 // UserNotFound error if the end of the data is reached first.
 func (m *Manager) getUserStatusFromReader(name string, rdr io.Reader) (string, bool, error) {
+	if err := validateMFAField(name); err != nil {
+		return "", false, errors.NewUserNotFoundError(name)
+	}
 	scanner := bufio.NewScanner(rdr)
 
 	for scanner.Scan() {
@@ -139,8 +151,8 @@ func (m *Manager) getUserStatusFromReader(name string, rdr io.Reader) (string, b
 		if text == "" {
 			continue
 		}
-		if strings.HasPrefix(text, name) {
-			fields := strings.Split(text, ":")
+		fields := strings.Split(text, ":")
+		if fields[0] == name {
 			if len(fields) < 3 {
 				return "", false, errors.New("User OTP data is malformed")
 			}
@@ -159,6 +171,12 @@ func (m *Manager) getUserStatusFromReader(name string, rdr io.Reader) (string, b
 // data with the new values and producing a new secret for all users. If the user
 // is not found in the secret, it's appended to the end.
 func (m *Manager) updateUserStatusInReader(name, secret string, verified bool, rdr io.Reader) ([]byte, error) {
+	if err := validateMFAField(name); err != nil {
+		return nil, err
+	}
+	if err := validateMFAField(secret); err != nil {
+		return nil, err
+	}
 	scanner := bufio.NewScanner(rdr)
 	var newData bytes.Buffer
 	var updated bool
@@ -168,8 +186,9 @@ func (m *Manager) updateUserStatusInReader(name, secret string, verified bool, r
 		if text == "" {
 			continue
 		}
+		fields := strings.Split(text, ":")
 		// If it's the same user, write the new secret to the buffer
-		if strings.HasPrefix(text, name) {
+		if fields[0] == name {
 			if _, err := newData.WriteString(fmt.Sprintf("%s:%s:%t\n", name, secret, verified)); err != nil {
 				return nil, err
 			}
@@ -200,6 +219,9 @@ func (m *Manager) updateUserStatusInReader(name, secret string, verified bool, r
 // deleteUserFromReader will iterate the given reader, writing all data to a new
 // buffer unless the given user matches, in which case the line is skipped.
 func (m *Manager) deleteUserFromReader(name string, rdr io.Reader) ([]byte, error) {
+	if err := validateMFAField(name); err != nil {
+		return nil, err
+	}
 	scanner := bufio.NewScanner(rdr)
 	var newData bytes.Buffer
 
@@ -208,8 +230,9 @@ func (m *Manager) deleteUserFromReader(name string, rdr io.Reader) ([]byte, erro
 		if text == "" {
 			continue
 		}
+		fields := strings.Split(text, ":")
 		// Only write to the new buffer if username does not match
-		if !strings.HasPrefix(text, name) {
+		if fields[0] != name {
 			if _, err := newData.WriteString(text + "\n"); err != nil {
 				return nil, err
 			}
@@ -222,6 +245,13 @@ func (m *Manager) deleteUserFromReader(name string, rdr io.Reader) ([]byte, erro
 	}
 
 	return newData.Bytes(), nil
+}
+
+func validateMFAField(val string) error {
+	if val == "" || strings.ContainsAny(val, ":\r\n") {
+		return errors.New("Invalid MFA field value")
+	}
+	return nil
 }
 
 func parseBool(bs string) bool {
