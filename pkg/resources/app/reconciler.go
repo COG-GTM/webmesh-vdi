@@ -148,6 +148,16 @@ func (f *Reconciler) Reconcile(ctx context.Context, reqLogger logr.Logger, insta
 
 	// Prometheus instance for aggregating metrics
 	if instance.CreatePrometheusCR() {
+		reqLogger.Info("Reconciling RBAC resources for Prometheus")
+		if err := reconcile.ServiceAccount(ctx, reqLogger, f.client, newPrometheusServiceAccountForCR(instance)); err != nil {
+			return err
+		}
+		if err := reconcile.Role(ctx, reqLogger, f.client, newPrometheusRoleForCR(instance)); err != nil {
+			return err
+		}
+		if err := reconcile.RoleBinding(ctx, reqLogger, f.client, newPrometheusRoleBindingForCR(instance)); err != nil {
+			return err
+		}
 		reqLogger.Info("Reconciling Prometheus deployment")
 		if err := reconcile.Prometheus(ctx, reqLogger, f.client, newPrometheusForCR(instance)); err != nil {
 			if ignoreNoPromOperator(reqLogger, err) != nil {

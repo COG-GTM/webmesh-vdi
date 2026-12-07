@@ -103,8 +103,77 @@ func TestReconcile(t *testing.T) {
 	}
 
 	// should finish
-	// TODO: check created resources
 	if err := r.Reconcile(context.TODO(), testLogger, cluster); err != nil {
-		t.Error("Expected reconcile to complete successfully")
+		t.Fatalf("Expected reconcile to complete successfully, got: %v", err)
+	}
+
+	// Verify Prometheus uses its own least-privilege ServiceAccount and namespaced Role
+	prom := &promv1.Prometheus{}
+	promNN := types.NamespacedName{Name: cluster.GetPrometheusName(), Namespace: cluster.GetCoreNamespace()}
+	if err := r.client.Get(context.TODO(), promNN, prom); err != nil {
+		t.Fatalf("Expected Prometheus CR to be created: %v", err)
+	}
+	if prom.Spec.ServiceAccountName != cluster.GetPrometheusName() {
+		t.Fatalf("Expected Prometheus ServiceAccountName %q, got %q", cluster.GetPrometheusName(), prom.Spec.ServiceAccountName)
+	}
+	if prom.Spec.ServiceAccountName == cluster.GetAppName() {
+		t.Fatalf("Prometheus must not reuse the privileged app server ServiceAccount %q", cluster.GetAppName())
+	}
+
+	promSA := &corev1.ServiceAccount{}
+	if err := r.client.Get(context.TODO(), promNN, promSA); err != nil {
+		t.Fatalf("Expected dedicated Prometheus ServiceAccount to be created: %v", err)
+	}
+
+	promRole := &krbacv1.Role{}
+	if err := r.client.Get(context.TODO(), promNN, promRole); err != nil {
+		t.Fatalf("Expected namespaced Prometheus Role to be created: %v", err)
+	}
+	if len(promRole.Rules) == 0 {
+		t.Fatal("Expected Prometheus Role to define discovery rules")
+	}
+	requiredResources := map[string]bool{"services": false, "endpoints": false, "pods": false}
+	requiredVerbs := map[string]bool{"get": false, "list": false, "watch": false}
+	for _, rule := range promRole.Rules {
+		for _, res := range rule.Resources {
+			if res == "secrets" || res == "configmaps" || res == "vdiroles" {
+				t.Fatalf("Prometheus Role must not grant access to %q", res)
+			}
+			if _, ok := requiredResources[res]; ok {
+				requiredResources[res] = true
+			}
+		}
+		for _, verb := range rule.Verbs {
+			if verb != "get" && verb != "list" && verb != "watch" {
+				t.Fatalf("Prometheus Role must be read-only, found verb %q", verb)
+			}
+			if _, ok := requiredVerbs[verb]; ok {
+				requiredVerbs[verb] = true
+			}
+		}
+	}
+	for res, found := range requiredResources {
+		if !found {
+			t.Fatalf("Expected Prometheus Role to grant discovery access to %q", res)
+		}
+	}
+	for verb, found := range requiredVerbs {
+		if !found {
+			t.Fatalf("Expected Prometheus Role to grant read-only verb %q", verb)
+		}
+	}
+
+	promRB := &krbacv1.RoleBinding{}
+	if err := r.client.Get(context.TODO(), promNN, promRB); err != nil {
+		t.Fatalf("Expected namespaced Prometheus RoleBinding to be created: %v", err)
+	}
+	if promRB.RoleRef.Kind != "Role" || promRB.RoleRef.Name != cluster.GetPrometheusName() {
+		t.Fatalf("Unexpected Prometheus RoleBinding RoleRef: %+v", promRB.RoleRef)
+	}
+	if len(promRB.Subjects) != 1 ||
+		promRB.Subjects[0].Kind != "ServiceAccount" ||
+		promRB.Subjects[0].Name != cluster.GetPrometheusName() ||
+		promRB.Subjects[0].Namespace != cluster.GetCoreNamespace() {
+		t.Fatalf("Unexpected Prometheus RoleBinding Subjects: %+v", promRB.Subjects)
 	}
 }
