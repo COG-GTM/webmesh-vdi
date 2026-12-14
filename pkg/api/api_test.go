@@ -22,12 +22,15 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 
+	appv1 "github.com/kvdi/kvdi/apis/app/v1"
 	rbacv1 "github.com/kvdi/kvdi/apis/rbac/v1"
 	"github.com/kvdi/kvdi/pkg/api/client"
+	authcommon "github.com/kvdi/kvdi/pkg/auth/common"
 	"github.com/kvdi/kvdi/pkg/types"
 )
 
@@ -321,5 +324,56 @@ func TestUserUpdatePrivilegeEscalation(t *testing.T) {
 	}
 	if status := putMFA("basic", false); status != http.StatusOK {
 		t.Errorf("Expected 200 when helpdesk modifies lower-privileged user MFA, got %d", status)
+	}
+}
+
+type unsupportedGetUserAuthProvider struct {
+	authcommon.AuthProvider
+}
+
+func (u *unsupportedGetUserAuthProvider) GetUser(string) (*types.VDIUser, error) {
+	return nil, errors.New("Retrieving user information is not supported when using OIDC authentication")
+}
+
+func TestUserIncludesTargetUserPermsOIDCAdmin(t *testing.T) {
+	cluster := &appv1.VDICluster{}
+	cluster.Name = "test-cluster"
+	d := &desktopAPI{
+		vdiCluster: cluster,
+		auth:       &unsupportedGetUserAuthProvider{},
+	}
+
+	adminUser := &types.VDIUser{
+		Name: "oidc-admin",
+		Roles: []*types.VDIUserRole{
+			{
+				Name:  cluster.GetAdminRole().GetName(),
+				Rules: cluster.GetAdminRole().GetRules(),
+			},
+		},
+	}
+	allowed, _, err := userIncludesTargetUserPerms(d, adminUser, "locked-out-user")
+	if err != nil || !allowed {
+		t.Fatalf("Expected OIDC admin to be allowed without GetUser, got allowed=%v err=%v", allowed, err)
+	}
+
+	delegatedUser := &types.VDIUser{
+		Name: "oidc-helpdesk",
+		Roles: []*types.VDIUserRole{
+			{
+				Name: "user-manager",
+				Rules: []rbacv1.Rule{
+					{
+						Verbs:            []rbacv1.Verb{rbacv1.VerbUpdate},
+						Resources:        []rbacv1.Resource{rbacv1.ResourceUsers},
+						ResourcePatterns: []string{".*"},
+					},
+				},
+			},
+		},
+	}
+	allowed, _, err = userIncludesTargetUserPerms(d, delegatedUser, "other-user")
+	if err == nil || allowed {
+		t.Fatalf("Expected non-admin OIDC user to fail closed when GetUser is unsupported, got allowed=%v err=%v", allowed, err)
 	}
 }
