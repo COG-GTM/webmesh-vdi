@@ -229,6 +229,22 @@ func newGrafanaContainerForCR(instance *appv1.VDICluster) corev1.Container {
 				Name:  "GF_EXPLORE_ENABLED",
 				Value: "false",
 			},
+			{
+				Name:  "GF_ANALYTICS_REPORTING_ENABLED",
+				Value: "false",
+			},
+			{
+				Name:  "GF_ANALYTICS_CHECK_FOR_UPDATES",
+				Value: "false",
+			},
+			{
+				Name:  "GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES",
+				Value: "false",
+			},
+			{
+				Name:  "GF_NEWS_NEWS_FEED_ENABLED",
+				Value: "false",
+			},
 		},
 	}
 }
