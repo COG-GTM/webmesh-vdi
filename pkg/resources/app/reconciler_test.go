@@ -107,4 +107,30 @@ func TestReconcile(t *testing.T) {
 	if err := r.Reconcile(context.TODO(), testLogger, cluster); err != nil {
 		t.Error("Expected reconcile to complete successfully")
 	}
+
+	// Verify Grafana sidecar disables outbound telemetry and update checks.
+	var grafanaContainer *corev1.Container
+	for i := range deployment.Spec.Template.Spec.Containers {
+		if deployment.Spec.Template.Spec.Containers[i].Name == "grafana" {
+			grafanaContainer = &deployment.Spec.Template.Spec.Containers[i]
+			break
+		}
+	}
+	if grafanaContainer == nil {
+		t.Fatal("Expected grafana sidecar container in app Deployment")
+	}
+	envMap := make(map[string]string, len(grafanaContainer.Env))
+	for _, e := range grafanaContainer.Env {
+		envMap[e.Name] = e.Value
+	}
+	for _, key := range []string{
+		"GF_ANALYTICS_REPORTING_ENABLED",
+		"GF_ANALYTICS_CHECK_FOR_UPDATES",
+		"GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES",
+		"GF_NEWS_NEWS_FEED_ENABLED",
+	} {
+		if envMap[key] != "false" {
+			t.Errorf("Expected grafana env %s=false, got %q", key, envMap[key])
+		}
+	}
 }
