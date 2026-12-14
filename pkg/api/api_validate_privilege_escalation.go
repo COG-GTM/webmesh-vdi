@@ -31,25 +31,29 @@ import (
 
 var elevateDenyReason = "The requested operation grants more privileges than the user has."
 
-func userIncludesAllAdminRules(d *desktopAPI, reqUser *types.VDIUser) bool {
-	adminRules := d.vdiCluster.GetAdminRole().GetRules()
-	if len(adminRules) == 0 {
-		return false
-	}
-	rg := NewResourceGetter(d)
-	for _, rule := range adminRules {
-		if !rbac.UserIncludesRule(reqUser, rule, rg) {
-			return false
+func userIncludesAllAdminRules(reqUser *types.VDIUser) bool {
+	for _, role := range reqUser.Roles {
+		for _, rule := range role.Rules {
+			if !rule.HasVerb(rbacv1.VerbAll) ||
+				!rule.HasResourceType(rbacv1.ResourceAll) ||
+				!rule.HasNamespace(rbacv1.NamespaceAll) {
+				continue
+			}
+			for _, pattern := range rule.ResourcePatterns {
+				if pattern == ".*" {
+					return true
+				}
+			}
 		}
 	}
-	return true
+	return false
 }
 
 func userIncludesTargetUserPerms(d *desktopAPI, reqUser *types.VDIUser, targetUsername string) (bool, string, error) {
 	if targetUsername == "" || targetUsername == reqUser.Name {
 		return true, "", nil
 	}
-	if userIncludesAllAdminRules(d, reqUser) {
+	if userIncludesAllAdminRules(reqUser) {
 		return true, "", nil
 	}
 	targetUser, err := d.auth.GetUser(targetUsername)

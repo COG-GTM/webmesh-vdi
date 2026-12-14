@@ -376,4 +376,25 @@ func TestUserIncludesTargetUserPermsOIDCAdmin(t *testing.T) {
 	if err == nil || allowed {
 		t.Fatalf("Expected non-admin OIDC user to fail closed when GetUser is unsupported, got allowed=%v err=%v", allowed, err)
 	}
+
+	scopedWildcardUser := &types.VDIUser{
+		Name: "oidc-scoped",
+		Roles: []*types.VDIUserRole{
+			{
+				Name: "scoped-wildcard",
+				Rules: []rbacv1.Rule{
+					{
+						Verbs:            []rbacv1.Verb{rbacv1.VerbAll},
+						Resources:        []rbacv1.Resource{rbacv1.ResourceAll},
+						ResourcePatterns: []string{"locked-out-user"},
+						Namespaces:       []string{rbacv1.NamespaceAll},
+					},
+				},
+			},
+		},
+	}
+	allowed, _, err = userIncludesTargetUserPerms(d, scopedWildcardUser, "locked-out-user")
+	if err == nil || allowed {
+		t.Fatalf("Expected scoped wildcard OIDC user to fail closed without admin exemption, got allowed=%v err=%v", allowed, err)
+	}
 }
