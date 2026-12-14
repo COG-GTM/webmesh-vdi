@@ -20,10 +20,13 @@ along with kvdi.  If not, see <https://www.gnu.org/licenses/>.
 package api
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 
+	rbacv1 "github.com/kvdi/kvdi/apis/rbac/v1"
 	"github.com/kvdi/kvdi/pkg/api/client"
 	"github.com/kvdi/kvdi/pkg/types"
 )
@@ -183,4 +186,140 @@ func TestUsers(t *testing.T) {
 		t.Error("Expected user not found error, got:", err)
 	}
 
+}
+
+func TestUserUpdatePrivilegeEscalation(t *testing.T) {
+	srvr, adminOpts := mustNewTestAPI(t)
+	defer srvr.Close()
+
+	adminCl, err := client.New(adminOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer adminCl.Close()
+
+	// Create a delegated user-manager role that can update users, plus a low-priv role.
+	if err := adminCl.CreateVDIRole(&types.CreateRoleRequest{
+		Name: "user-manager",
+		Rules: []rbacv1.Rule{
+			{
+				Verbs:            []rbacv1.Verb{rbacv1.VerbRead, rbacv1.VerbUpdate},
+				Resources:        []rbacv1.Resource{rbacv1.ResourceUsers},
+				ResourcePatterns: []string{".*"},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := adminCl.CreateVDIRole(&types.CreateRoleRequest{
+		Name: "basic-user",
+		Rules: []rbacv1.Rule{
+			{
+				Verbs:            []rbacv1.Verb{rbacv1.VerbRead},
+				Resources:        []rbacv1.Resource{rbacv1.ResourceUsers},
+				ResourcePatterns: []string{"basic"},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := adminCl.CreateVDIUser(&types.CreateUserRequest{
+		Username: "helpdesk",
+		Password: "helpdesk-password",
+		Roles:    []string{"user-manager"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := adminCl.CreateVDIUser(&types.CreateUserRequest{
+		Username: "basic",
+		Password: "basic-password",
+		Roles:    []string{"basic-user"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	helpdeskCl, err := client.New(&client.Opts{
+		URL:      adminOpts.URL,
+		Username: "helpdesk",
+		Password: "helpdesk-password",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer helpdeskCl.Close()
+
+	// Helpdesk must NOT be able to reset admin's password (even with empty roles).
+	if err := helpdeskCl.UpdateVDIUser("admin", &types.UpdateUserRequest{
+		Password: "hijacked-password",
+	}); err == nil {
+		t.Fatal("Expected helpdesk password reset of admin to be denied, got nil error")
+	} else if !strings.Contains(err.Error(), elevateDenyReason) {
+		t.Errorf("Expected privilege escalation denial, got: %v", err)
+	}
+
+	// Verify admin cannot log in with the hijacked password.
+	if _, err := client.New(&client.Opts{
+		URL:      adminOpts.URL,
+		Username: "admin",
+		Password: "hijacked-password",
+	}); err == nil {
+		t.Fatal("Expected login as admin with hijacked password to fail")
+	}
+
+	// Obtain a raw session token for helpdesk to test PUT /api/users/{user}/mfa.
+	loginBody, _ := json.Marshal(types.LoginRequest{
+		Username: "helpdesk",
+		Password: "helpdesk-password",
+	})
+	loginResp, err := http.Post(adminOpts.URL+"/api/login", "application/json", bytes.NewReader(loginBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer loginResp.Body.Close()
+	var sessionResp types.SessionResponse
+	if err := json.NewDecoder(loginResp.Body).Decode(&sessionResp); err != nil {
+		t.Fatal(err)
+	}
+
+	putMFA := func(target string, enabled bool) int {
+		body, _ := json.Marshal(types.UpdateMFARequest{Enabled: enabled})
+		req, err := http.NewRequest(http.MethodPut, adminOpts.URL+"/api/users/"+target+"/mfa", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Session-Token", sessionResp.Token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	// Helpdesk must NOT be able to modify admin's MFA.
+	if status := putMFA("admin", false); status != http.StatusForbidden {
+		t.Errorf("Expected 403 when helpdesk modifies admin MFA, got %d", status)
+	}
+
+	// Helpdesk CAN still modify their own MFA and password.
+	if status := putMFA("helpdesk", false); status != http.StatusOK {
+		t.Errorf("Expected 200 when helpdesk modifies own MFA, got %d", status)
+	}
+	if err := helpdeskCl.UpdateVDIUser("helpdesk", &types.UpdateUserRequest{
+		Password: "helpdesk-password-2",
+	}); err != nil {
+		t.Errorf("Expected helpdesk to be able to update own password, got: %v", err)
+	}
+
+	// Helpdesk CAN still modify a lower-privileged user's password and MFA.
+	if err := helpdeskCl.UpdateVDIUser("basic", &types.UpdateUserRequest{
+		Password: "basic-password-2",
+	}); err != nil {
+		t.Errorf("Expected helpdesk to be able to update lower-privileged user password, got: %v", err)
+	}
+	if status := putMFA("basic", false); status != http.StatusOK {
+		t.Errorf("Expected 200 when helpdesk modifies lower-privileged user MFA, got %d", status)
+	}
 }

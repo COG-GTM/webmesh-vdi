@@ -180,7 +180,8 @@ var RouterGrantRequirements = map[string]map[string]MethodPermissions{
 					ResourceNameFunc: apiutil.GetUserFromRequest,
 				},
 			},
-			OverrideFunc: allowSameUser,
+			OverrideFunc:   allowSameUser,
+			ExtraCheckFunc: denyUserElevatePerms,
 		},
 	},
 	"/api/users/{user}/mfa/verify": {
