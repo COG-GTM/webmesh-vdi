@@ -144,4 +144,37 @@ func TestGrafanaSidecarDoesNotReceiveServiceAccountToken(t *testing.T) {
 	if !foundGrafana {
 		t.Fatal("expected grafana sidecar container to be present when Grafana is enabled")
 	}
+
+	// Verify the projected volume includes token, CA cert, and namespace sources.
+	var hasToken, hasCA, hasNamespace bool
+	for _, v := range podSpec.Volumes {
+		if v.Name != "kube-api-access" || v.Projected == nil {
+			continue
+		}
+		for _, src := range v.Projected.Sources {
+			if src.ServiceAccountToken != nil && src.ServiceAccountToken.Path == "token" {
+				hasToken = true
+			}
+			if src.ConfigMap != nil && src.ConfigMap.Name == "kube-root-ca.crt" {
+				hasCA = true
+			}
+			if src.DownwardAPI != nil {
+				for _, item := range src.DownwardAPI.Items {
+					if item.Path == "namespace" && item.FieldRef != nil && item.FieldRef.FieldPath == "metadata.namespace" {
+						hasNamespace = true
+					}
+				}
+			}
+		}
+	}
+	if !hasToken || !hasCA || !hasNamespace {
+		t.Fatalf("expected kube-api-access projected volume to contain token=%v, ca=%v, namespace=%v", hasToken, hasCA, hasNamespace)
+	}
+
+	// When Grafana is disabled, preserve default Kubernetes ServiceAccount token mounting.
+	cluster.Spec.Metrics.Grafana.Enabled = false
+	noGrafanaDeploy := newAppDeploymentForCR(cluster)
+	if noGrafanaDeploy.Spec.Template.Spec.AutomountServiceAccountToken != nil {
+		t.Fatalf("expected AutomountServiceAccountToken to be unset when Grafana is disabled")
+	}
 }

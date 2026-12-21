@@ -35,18 +35,23 @@ import (
 func newAppDeploymentForCR(instance *appv1.VDICluster) *appsv1.Deployment {
 	containers := []corev1.Container{newAppContainerForCR(instance)}
 	volumes := newAppVolumesForCR(instance)
+	var automountServiceAccountToken *bool
 	if instance.RunAppGrafanaSidecar() {
+		automountServiceAccountToken = common.BoolPointer(false)
 		containers = append(containers, newGrafanaContainerForCR(instance))
-		volumes = append(volumes, corev1.Volume{
-			Name: "grafana-configs",
-			VolumeSource: corev1.VolumeSource{
-				ConfigMap: &corev1.ConfigMapVolumeSource{
-					LocalObjectReference: corev1.LocalObjectReference{
-						Name: fmt.Sprintf("%s-grafana", instance.GetAppName()),
+		volumes = append(volumes,
+			newKubeAPIAccessVolume(),
+			corev1.Volume{
+				Name: "grafana-configs",
+				VolumeSource: corev1.VolumeSource{
+					ConfigMap: &corev1.ConfigMapVolumeSource{
+						LocalObjectReference: corev1.LocalObjectReference{
+							Name: fmt.Sprintf("%s-grafana", instance.GetAppName()),
+						},
 					},
 				},
 			},
-		})
+		)
 	}
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
@@ -67,11 +72,54 @@ func newAppDeploymentForCR(instance *appv1.VDICluster) *appsv1.Deployment {
 				},
 				Spec: corev1.PodSpec{
 					ServiceAccountName:           instance.GetAppName(),
-					AutomountServiceAccountToken: common.BoolPointer(false),
+					AutomountServiceAccountToken: automountServiceAccountToken,
 					SecurityContext:              instance.GetAppSecurityContext(),
 					Volumes:                      volumes,
 					ImagePullSecrets:             instance.GetPullSecrets(),
 					Containers:                   containers,
+				},
+			},
+		},
+	}
+}
+
+func newKubeAPIAccessVolume() corev1.Volume {
+	return corev1.Volume{
+		Name: "kube-api-access",
+		VolumeSource: corev1.VolumeSource{
+			Projected: &corev1.ProjectedVolumeSource{
+				Sources: []corev1.VolumeProjection{
+					{
+						ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
+							ExpirationSeconds: common.Int64Ptr(3607),
+							Path:              "token",
+						},
+					},
+					{
+						ConfigMap: &corev1.ConfigMapProjection{
+							LocalObjectReference: corev1.LocalObjectReference{
+								Name: "kube-root-ca.crt",
+							},
+							Items: []corev1.KeyToPath{
+								{
+									Key:  "ca.crt",
+									Path: "ca.crt",
+								},
+							},
+						},
+					},
+					{
+						DownwardAPI: &corev1.DownwardAPIProjection{
+							Items: []corev1.DownwardAPIVolumeFile{
+								{
+									Path: "namespace",
+									FieldRef: &corev1.ObjectFieldSelector{
+										FieldPath: "metadata.namespace",
+									},
+								},
+							},
+						},
+					},
 				},
 			},
 		},
@@ -96,46 +144,6 @@ func newAppVolumesForCR(instance *appv1.VDICluster) []corev1.Volume {
 				},
 			},
 		},
-		{
-			Name: "kube-api-access",
-			VolumeSource: corev1.VolumeSource{
-				Projected: &corev1.ProjectedVolumeSource{
-					Sources: []corev1.VolumeProjection{
-						{
-							ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
-								ExpirationSeconds: common.Int64Ptr(3607),
-								Path:              "token",
-							},
-						},
-						{
-							ConfigMap: &corev1.ConfigMapProjection{
-								LocalObjectReference: corev1.LocalObjectReference{
-									Name: "kube-root-ca.crt",
-								},
-								Items: []corev1.KeyToPath{
-									{
-										Key:  "ca.crt",
-										Path: "ca.crt",
-									},
-								},
-							},
-						},
-						{
-							DownwardAPI: &corev1.DownwardAPIProjection{
-								Items: []corev1.DownwardAPIVolumeFile{
-									{
-										Path: "namespace",
-										FieldRef: &corev1.ObjectFieldSelector{
-											FieldPath: "metadata.namespace",
-										},
-									},
-								},
-							},
-						},
-					},
-				},
-			},
-		},
 	}
 }
 
@@ -146,6 +154,25 @@ func newAppContainerForCR(instance *appv1.VDICluster) corev1.Container {
 	}
 	if instance.AppTLSIsDisabled() {
 		args = append(args, "--disable-tls")
+	}
+	volumeMounts := []corev1.VolumeMount{
+		{
+			Name:      "tls-server",
+			MountPath: v1.ServerCertificateMountPath,
+			ReadOnly:  true,
+		},
+		{
+			Name:      "tls-client",
+			MountPath: v1.ClientCertificateMountPath,
+			ReadOnly:  true,
+		},
+	}
+	if instance.RunAppGrafanaSidecar() {
+		volumeMounts = append(volumeMounts, corev1.VolumeMount{
+			Name:      "kube-api-access",
+			MountPath: "/var/run/secrets/kubernetes.io/serviceaccount",
+			ReadOnly:  true,
+		})
 	}
 	return corev1.Container{
 		Name:            "app",
@@ -191,23 +218,7 @@ func newAppContainerForCR(instance *appv1.VDICluster) corev1.Container {
 				},
 			},
 		},
-		VolumeMounts: []corev1.VolumeMount{
-			{
-				Name:      "tls-server",
-				MountPath: v1.ServerCertificateMountPath,
-				ReadOnly:  true,
-			},
-			{
-				Name:      "tls-client",
-				MountPath: v1.ClientCertificateMountPath,
-				ReadOnly:  true,
-			},
-			{
-				Name:      "kube-api-access",
-				MountPath: "/var/run/secrets/kubernetes.io/serviceaccount",
-				ReadOnly:  true,
-			},
-		},
+		VolumeMounts: volumeMounts,
 	}
 }
 
