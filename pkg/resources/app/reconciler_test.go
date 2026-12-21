@@ -108,3 +108,40 @@ func TestReconcile(t *testing.T) {
 		t.Error("Expected reconcile to complete successfully")
 	}
 }
+
+func TestGrafanaSidecarDoesNotReceiveServiceAccountToken(t *testing.T) {
+	cluster := newCluster(t)
+	deploy := newAppDeploymentForCR(cluster)
+	podSpec := deploy.Spec.Template.Spec
+
+	if podSpec.AutomountServiceAccountToken == nil || *podSpec.AutomountServiceAccountToken {
+		t.Fatal("expected AutomountServiceAccountToken to be explicitly false on app PodSpec")
+	}
+
+	const saMountPath = "/var/run/secrets/kubernetes.io/serviceaccount"
+	var foundApp, foundGrafana, appHasToken bool
+	for _, c := range podSpec.Containers {
+		switch c.Name {
+		case "app":
+			foundApp = true
+			for _, vm := range c.VolumeMounts {
+				if vm.Name == "kube-api-access" && vm.MountPath == saMountPath && vm.ReadOnly {
+					appHasToken = true
+				}
+			}
+		case "grafana":
+			foundGrafana = true
+			for _, vm := range c.VolumeMounts {
+				if vm.Name == "kube-api-access" || vm.MountPath == saMountPath {
+					t.Fatalf("grafana sidecar must not mount ServiceAccount token, found mount %+v", vm)
+				}
+			}
+		}
+	}
+	if !foundApp || !appHasToken {
+		t.Fatalf("expected app container to mount projected ServiceAccount token at %s", saMountPath)
+	}
+	if !foundGrafana {
+		t.Fatal("expected grafana sidecar container to be present when Grafana is enabled")
+	}
+}

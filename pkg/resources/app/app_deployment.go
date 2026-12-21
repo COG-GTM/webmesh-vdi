@@ -66,11 +66,12 @@ func newAppDeploymentForCR(instance *appv1.VDICluster) *appsv1.Deployment {
 					Labels: instance.GetComponentLabels("app"),
 				},
 				Spec: corev1.PodSpec{
-					ServiceAccountName: instance.GetAppName(),
-					SecurityContext:    instance.GetAppSecurityContext(),
-					Volumes:            volumes,
-					ImagePullSecrets:   instance.GetPullSecrets(),
-					Containers:         containers,
+					ServiceAccountName:           instance.GetAppName(),
+					AutomountServiceAccountToken: common.BoolPointer(false),
+					SecurityContext:              instance.GetAppSecurityContext(),
+					Volumes:                      volumes,
+					ImagePullSecrets:             instance.GetPullSecrets(),
+					Containers:                   containers,
 				},
 			},
 		},
@@ -92,6 +93,46 @@ func newAppVolumesForCR(instance *appv1.VDICluster) []corev1.Volume {
 			VolumeSource: corev1.VolumeSource{
 				Secret: &corev1.SecretVolumeSource{
 					SecretName: instance.GetAppClientTLSSecretName(),
+				},
+			},
+		},
+		{
+			Name: "kube-api-access",
+			VolumeSource: corev1.VolumeSource{
+				Projected: &corev1.ProjectedVolumeSource{
+					Sources: []corev1.VolumeProjection{
+						{
+							ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
+								ExpirationSeconds: common.Int64Ptr(3607),
+								Path:              "token",
+							},
+						},
+						{
+							ConfigMap: &corev1.ConfigMapProjection{
+								LocalObjectReference: corev1.LocalObjectReference{
+									Name: "kube-root-ca.crt",
+								},
+								Items: []corev1.KeyToPath{
+									{
+										Key:  "ca.crt",
+										Path: "ca.crt",
+									},
+								},
+							},
+						},
+						{
+							DownwardAPI: &corev1.DownwardAPIProjection{
+								Items: []corev1.DownwardAPIVolumeFile{
+									{
+										Path: "namespace",
+										FieldRef: &corev1.ObjectFieldSelector{
+											FieldPath: "metadata.namespace",
+										},
+									},
+								},
+							},
+						},
+					},
 				},
 			},
 		},
@@ -159,6 +200,11 @@ func newAppContainerForCR(instance *appv1.VDICluster) corev1.Container {
 			{
 				Name:      "tls-client",
 				MountPath: v1.ClientCertificateMountPath,
+				ReadOnly:  true,
+			},
+			{
+				Name:      "kube-api-access",
+				MountPath: "/var/run/secrets/kubernetes.io/serviceaccount",
 				ReadOnly:  true,
 			},
 		},
