@@ -70,7 +70,7 @@ func (d *desktopAPI) PutDesktopTemplate(w http.ResponseWriter, r *http.Request) 
 		apiutil.ReturnAPIError(err, w)
 		return
 	}
-	origMeta := tmpl.ObjectMeta
+	origMeta := tmpl.ObjectMeta.DeepCopy()
 
 	// This will replace fields in the existing object with any provided in the
 	// payload
@@ -88,7 +88,9 @@ func (d *desktopAPI) PutDesktopTemplate(w http.ResponseWriter, r *http.Request) 
 	tmpl.ObjectMeta.Name = origMeta.Name
 	tmpl.ObjectMeta.Namespace = origMeta.Namespace
 	tmpl.ObjectMeta.UID = origMeta.UID
-	tmpl.ObjectMeta.ResourceVersion = origMeta.ResourceVersion
+	if tmpl.ObjectMeta.ResourceVersion == "" {
+		tmpl.ObjectMeta.ResourceVersion = origMeta.ResourceVersion
+	}
 	tmpl.ObjectMeta.CreationTimestamp = origMeta.CreationTimestamp
 	tmpl.ObjectMeta.Generation = origMeta.Generation
 	tmpl.ObjectMeta.OwnerReferences = origMeta.OwnerReferences
