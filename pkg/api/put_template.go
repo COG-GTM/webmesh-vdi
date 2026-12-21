@@ -21,6 +21,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	desktopsv1 "github.com/kvdi/kvdi/apis/desktops/v1"
@@ -69,12 +70,29 @@ func (d *desktopAPI) PutDesktopTemplate(w http.ResponseWriter, r *http.Request) 
 		apiutil.ReturnAPIError(err, w)
 		return
 	}
+	origMeta := tmpl.ObjectMeta
+
 	// This will replace fields in the existing object with any provided in the
 	// payload
 	if err := apiutil.UnmarshalRequest(r, tmpl); err != nil {
 		apiutil.ReturnAPIError(err, w)
 		return
 	}
+
+	if tmpl.ObjectMeta.Name != "" && tmpl.ObjectMeta.Name != tmplName {
+		apiutil.ReturnAPIError(fmt.Errorf("template name in payload (%s) does not match path (%s)", tmpl.ObjectMeta.Name, tmplName), w)
+		return
+	}
+
+	// Preserve immutable ObjectMeta fields so the payload cannot redirect the update.
+	tmpl.ObjectMeta.Name = origMeta.Name
+	tmpl.ObjectMeta.Namespace = origMeta.Namespace
+	tmpl.ObjectMeta.UID = origMeta.UID
+	tmpl.ObjectMeta.ResourceVersion = origMeta.ResourceVersion
+	tmpl.ObjectMeta.CreationTimestamp = origMeta.CreationTimestamp
+	tmpl.ObjectMeta.Generation = origMeta.Generation
+	tmpl.ObjectMeta.OwnerReferences = origMeta.OwnerReferences
+	tmpl.ObjectMeta.Finalizers = origMeta.Finalizers
 
 	if err := d.client.Update(context.TODO(), tmpl); err != nil {
 		apiutil.ReturnAPIError(err, w)
