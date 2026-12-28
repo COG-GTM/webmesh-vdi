@@ -101,7 +101,8 @@ func WriteJSON(i interface{}, w http.ResponseWriter) {
 
 // MaxRequestBodyBytes is the largest JSON request body the API will read. Bodies are
 // decoded before authentication, so this bounds memory use by anonymous clients.
-const MaxRequestBodyBytes = 1 << 20
+// It stays above etcd's default 1.5 MiB request limit so any storable template is accepted.
+const MaxRequestBodyBytes = 2 << 20
 
 // UnmarshalRequest will read the body of the given request and decode it into
 // the given interface. Bodies larger than MaxRequestBodyBytes are rejected.
