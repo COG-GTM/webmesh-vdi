@@ -21,6 +21,7 @@ package app
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -107,4 +108,18 @@ func TestReconcile(t *testing.T) {
 	if err := r.Reconcile(context.TODO(), testLogger, cluster); err != nil {
 		t.Error("Expected reconcile to complete successfully")
 	}
+}
+
+func TestGrafanaSidecarImageIsPinnedByDigest(t *testing.T) {
+	pinned := regexp.MustCompile(`^grafana/grafana:\d+\.\d+\.\d+@sha256:[a-f0-9]{64}$`)
+	for _, container := range newAppDeploymentForCR(newCluster(t)).Spec.Template.Spec.Containers {
+		if container.Name != "grafana" {
+			continue
+		}
+		if !pinned.MatchString(container.Image) {
+			t.Errorf("Expected a version and digest pinned grafana image, got: %s", container.Image)
+		}
+		return
+	}
+	t.Error("Expected the app deployment to include a grafana sidecar")
 }

@@ -165,10 +165,14 @@ func newAppContainerForCR(instance *appv1.VDICluster) corev1.Container {
 	}
 }
 
+// grafanaImage is pinned by digest because the sidecar runs inside the app pod and is
+// served from the app's origin. Update the tag and the digest together.
+const grafanaImage = "grafana/grafana:12.4.18@sha256:89a5cff883122647a8e6bedd628d747264cc657c0bdedc04e9e281388bff8dcc"
+
 func newGrafanaContainerForCR(instance *appv1.VDICluster) corev1.Container {
 	return corev1.Container{
 		Name:            "grafana",
-		Image:           "grafana/grafana",
+		Image:           grafanaImage,
 		ImagePullPolicy: instance.GetAppPullPolicy(),
 		SecurityContext: &corev1.SecurityContext{
 			RunAsNonRoot: common.BoolPointer(true),
