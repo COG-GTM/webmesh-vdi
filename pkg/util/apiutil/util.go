@@ -99,13 +99,20 @@ func WriteJSON(i interface{}, w http.ResponseWriter) {
 	WriteOrLogError(out, w, http.StatusOK)
 }
 
+// MaxRequestBodyBytes is the largest JSON request body the API will read. Bodies are
+// decoded before authentication, so this bounds memory use by anonymous clients.
+const MaxRequestBodyBytes = 1 << 20
+
 // UnmarshalRequest will read the body of the given request and decode it into
-// the given interface.
+// the given interface. Bodies larger than MaxRequestBodyBytes are rejected.
 func UnmarshalRequest(r *http.Request, in interface{}) error {
 	defer r.Body.Close()
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(io.LimitReader(r.Body, MaxRequestBodyBytes+1))
 	if err != nil {
 		return err
+	}
+	if len(body) > MaxRequestBodyBytes {
+		return fmt.Errorf("request body exceeds the maximum size of %d bytes", MaxRequestBodyBytes)
 	}
 	return json.Unmarshal(body, in)
 }

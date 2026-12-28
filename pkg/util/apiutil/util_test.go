@@ -156,6 +156,29 @@ func TestUnmarshalRequest(t *testing.T) {
 	}
 }
 
+func TestUnmarshalRequestBodyLimit(t *testing.T) {
+	const value = "true"
+	atLimit := value + strings.Repeat(" ", MaxRequestBodyBytes-len(value))
+
+	var res bool
+	req := httptest.NewRequest("POST", "/", strings.NewReader(atLimit))
+	if err := UnmarshalRequest(req, &res); err != nil {
+		t.Fatal("Expected body at the limit to be accepted, got:", err)
+	} else if !res {
+		t.Error("Expected result to be true")
+	}
+
+	const excess = 1 << 20
+	body := strings.NewReader(atLimit + strings.Repeat(" ", excess))
+	req = httptest.NewRequest("POST", "/", body)
+	if err := UnmarshalRequest(req, &res); err == nil {
+		t.Error("Expected error for body over the limit")
+	}
+	if unread := body.Len(); unread != excess-1 {
+		t.Errorf("Expected reading to stop just past the limit, %d bytes left unread", unread)
+	}
+}
+
 func TestWriteOK(t *testing.T) {
 	w := httptest.NewRecorder()
 	WriteOK(w)
